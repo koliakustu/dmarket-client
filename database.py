@@ -135,8 +135,6 @@ def update_sales(title: str, sales: list[tuple[int, int, int]]) -> None:
     con = sqlite3.connect(DB_PATH)
     cur = con.cursor()
 
-    cur.execute("DELETE FROM history WHERE title = ?", [title])
-
     db_data = [(title, sale_date, price, is_order) for sale_date, price, is_order in sales]
 
     if db_data:
