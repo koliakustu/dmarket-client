@@ -68,14 +68,16 @@ def sync_item_sales(client: DMarketClient, title: str, days_limit: int = 30) -> 
 
     sales: list[tuple[int, int, int]] = []
     offset = 0
-    while True:
+    sale_in_db = 0
+    while not sale_in_db:
         sales_response: ItemSalesHistoryResponse = client.get_item_sales_history(title=title, limit=100, offset=offset)
         if not sales_response.sales:
             break
         for sale in sales_response.sales:
-            if sale.date <= stop_timestamp:
-                break
             sales.append((sale.date, sale.price, 1 if sale.operation_type == "Target" else 0))
+            if sale.date <= stop_timestamp:
+                sale_in_db = 1
+                break
         offset += len(sales_response.sales)
 
     database.update_sales(title, sales)
