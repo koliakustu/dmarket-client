@@ -74,10 +74,12 @@ def sync_item_sales(client: DMarketClient, title: str, days_limit: int = 30) -> 
         if not sales_response.sales:
             break
         for sale in sales_response.sales:
-            sales.append((sale.date, sale.price, 1 if sale.operation_type == "Target" else 0))
             if sale.date <= stop_timestamp:
                 sale_in_db = 1
                 break
+            sales.append((sale.date, sale.price, 1 if sale.operation_type == "Target" else 0))
+        if len(sales_response.sales) < 100:
+            break
         offset += len(sales_response.sales)
 
     database.update_sales(title, sales)
