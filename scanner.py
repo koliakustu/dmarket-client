@@ -54,7 +54,7 @@ def sync_item_orders(client: DMarketClient, title: str) -> None:
     orders_response: TargetsByTitleResponse = client.get_targets_by_title(title=title)
     orders_dict: dict[int, int] = {}
     for order in orders_response.orders:
-        orders_dict[order.price] = order.amount
+        orders_dict[order.price] = orders_dict.get(order.price, 0) + order.amount
 
     database.update_orders(title, orders_dict)
 
