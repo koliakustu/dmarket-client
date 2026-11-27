@@ -1,8 +1,14 @@
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Annotated
 from pydantic import AliasPath, BaseModel, BeforeValidator, Field
 
-def _parse_dollars_to_cents(v: str) -> int:
-    return round(float(v) * 100)
+def _parse_dollars_to_cents(v: str | int | float | Decimal) -> int:
+    if isinstance(v, int) and not isinstance(v, bool):
+        return v
+    return int((Decimal(str(v)) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+def _none_to_list(v: list | None) -> list:
+    return [] if v is None else v
 
 DollarStrToCents = Annotated[int, BeforeValidator(_parse_dollars_to_cents)]
 
@@ -36,13 +42,13 @@ class UserProfileResponse(BaseModel):
     id: str
 
 class MarketplaceOffersResponse(BaseModel):
-    items: list[OfferItem]
-    total: int
-    cursor: str
+    items: Annotated[list[OfferItem], BeforeValidator(_none_to_list)] = Field(default_factory=list)
+    total: int = 0
+    cursor: str | None = None
 
 class TargetsByTitleResponse(BaseModel):
-    orders: list[BuyOrder]
+    orders: Annotated[list[BuyOrder], BeforeValidator(_none_to_list)] = Field(default_factory=list)
 
 class ItemSalesHistoryResponse(BaseModel):
-    sales: list[ItemSale]
+    sales: Annotated[list[ItemSale], BeforeValidator(_none_to_list)] = Field(default_factory=list)
 
