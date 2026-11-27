@@ -38,6 +38,8 @@ def sync_item_offers(client: DMarketClient, title: str) -> None:
     while True:
         offers_response: MarketplaceOffersResponse = client.get_market_offers(title=title, limit=100, cursor=cursor)
         for offer in offers_response.items:
+            if offer.title != title:
+                continue
             price = offer.price
             if price in offers_dict:
                 offers_dict[price] += 1
