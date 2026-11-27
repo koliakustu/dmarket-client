@@ -65,7 +65,7 @@ class DMarketClient:
             response.raise_for_status()
             return response.json()
         except requests.exceptions.RequestException as e:
-            error_details = e.response.text if e.response else "No response body"
+            error_details = e.response.text if e.response is not None else "No response body"
             raise DMarketAPIError(f"API call failed: {e}. Details: {error_details}")
 
     def _generate_signature(self, string_to_sign: str) -> str: 
