@@ -1,156 +1,152 @@
+from contextlib import closing
 import sqlite3
 
 DB_PATH = "market.db"
 
-def init_db():
+def _get_connection() -> sqlite3.Connection:
     con = sqlite3.connect(DB_PATH)
-    cur = con.cursor()
+    con.execute("PRAGMA foreign_keys = ON")
+    return con
 
-    con.execute("""
-        CREATE TABLE IF NOT EXISTS items (
-            title TEXT PRIMARY KEY,
-            category TEXT,
-            last_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            is_active INTEGER DEFAULT 1
-        )
-    """)
+def init_db():
+    with closing(_get_connection()) as con:
+        with con:
+            cur = con.cursor()
 
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS offers (
-            title TEXT,
-            price_cents INTEGER,
-            amount INTEGER,
-            PRIMARY KEY (title, price_cents),
-            FOREIGN KEY (title) REFERENCES items (title) ON DELETE CASCADE
-        )
-    """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS items (
+                    title TEXT PRIMARY KEY,
+                    category TEXT,
+                    last_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    is_active INTEGER DEFAULT 1
+                )
+            """)
 
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS orders (
-            title TEXT,
-            price_cents INTEGER,
-            amount INTEGER,
-            PRIMARY KEY (title, price_cents),
-            FOREIGN KEY (title) REFERENCES items (title) ON DELETE CASCADE
-        )
-    """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS offers (
+                    title TEXT,
+                    price_cents INTEGER,
+                    amount INTEGER,
+                    PRIMARY KEY (title, price_cents),
+                    FOREIGN KEY (title) REFERENCES items (title) ON DELETE CASCADE
+                )
+            """)
 
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS history (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            title TEXT,
-            sale_date INTEGER,
-            price_cents INTEGER,
-            is_order INTEGER,
-            FOREIGN KEY (title) REFERENCES items (title) ON DELETE CASCADE
-        )
-    """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS orders (
+                    title TEXT,
+                    price_cents INTEGER,
+                    amount INTEGER,
+                    PRIMARY KEY (title, price_cents),
+                    FOREIGN KEY (title) REFERENCES items (title) ON DELETE CASCADE
+                )
+            """)
 
-    con.commit()
-    con.close()
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT,
+                    sale_date INTEGER,
+                    price_cents INTEGER,
+                    is_order INTEGER,
+                    FOREIGN KEY (title) REFERENCES items (title) ON DELETE CASCADE
+                )
+            """)
+
+            cur.execute("""
+                CREATE INDEX IF NOT EXISTS idx_history_title_date
+                ON history (title, sale_date)
+            """)
 
 def add_items(items_list: list[tuple[str, str]]) -> None:
-    con = sqlite3.connect(DB_PATH)
-    cur = con.cursor()
+    with closing(_get_connection()) as con:
+        with con:
+            cur = con.cursor()
 
-    cur.executemany("""
-    INSERT INTO items (title, category, last_updated_at)
-    VALUES (?, ?, CURRENT_TIMESTAMP)
-    ON CONFLICT(title) DO UPDATE SET
-        last_updated_at = CURRENT_TIMESTAMP
-    """, items_list)
-
-    con.commit()
-    con.close()
+            cur.executemany("""
+            INSERT INTO items (title, category, last_updated_at)
+            VALUES (?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(title) DO UPDATE SET
+                last_updated_at = CURRENT_TIMESTAMP
+            """, items_list)
 
 def touch_item_timestamp(title: str) -> None:
-    con = sqlite3.connect(DB_PATH)
-    cur = con.cursor()
+    with closing(_get_connection()) as con:
+        with con:
+            cur = con.cursor()
 
-    cur.execute("""
-    UPDATE items SET last_updated_at = CURRENT_TIMESTAMP WHERE title = ?
-    """, [title])
+            cur.execute("""
+            UPDATE items SET last_updated_at = CURRENT_TIMESTAMP WHERE title = ?
+            """, [title])
 
-    if cur.rowcount == 0:
-        con.close()
-        raise ValueError(f"Item '{title}' does not exist in the database.")
-
-    con.commit()
-    con.close()
+            if cur.rowcount == 0:
+                raise ValueError(f"Item '{title}' does not exist in the database.")
 
 def get_items_titles(category: str = "", active: bool = True) -> list[str]:
-    con = sqlite3.connect(DB_PATH)
-    cur = con.cursor()
+    with closing(_get_connection()) as con:
+        cur = con.cursor()
 
-    query = "SELECT title FROM items WHERE is_active = ?"
-    params: list[int | str] = [1 if active else 0]
+        query = "SELECT title FROM items WHERE is_active = ?"
+        params: list[int | str] = [1 if active else 0]
 
-    if category:
-        query += " AND category = ?"
-        params.append(category)
+        if category:
+            query += " AND category = ?"
+            params.append(category)
 
-    cur.execute(query, params)
-    titles = [row[0] for row in cur.fetchall()]
+        cur.execute(query, params)
+        return [row[0] for row in cur.fetchall()]
 
-    con.close()
-    return titles
+def update_offers(title: str, offers: dict[int, int]) -> None:
+    with closing(_get_connection()) as con:
+        with con:
+            cur = con.cursor()
 
-def update_offers(title: str, offers: dict[int,int]) -> None:
-    con = sqlite3.connect(DB_PATH)
-    cur = con.cursor()
+            cur.execute("DELETE FROM offers WHERE title = ?", [title])
 
-    cur.execute("DELETE FROM offers WHERE title = ?", [title])
+            db_data = [(title, price, amount) for price, amount in offers.items()]
 
-    db_data = [(title, price, amount) for price, amount in offers.items()]
-
-    if db_data:
-        cur.executemany("""
-            INSERT INTO offers (title, price_cents, amount) 
-            VALUES (?, ?, ?)
-        """, db_data
-        )
-
-    con.commit()
-    con.close()
+            if db_data:
+                cur.executemany("""
+                    INSERT INTO offers (title, price_cents, amount) 
+                    VALUES (?, ?, ?)
+                """, db_data
+                )
 
 def update_orders(title: str, orders: dict[int, int]) -> None:
-    con = sqlite3.connect(DB_PATH)
-    cur = con.cursor()
+    with closing(_get_connection()) as con:
+        with con:
+            cur = con.cursor()
 
-    cur.execute("DELETE FROM orders WHERE title = ?", [title])
+            cur.execute("DELETE FROM orders WHERE title = ?", [title])
 
-    db_data = [(title, price, amount) for price, amount in orders.items()]
+            db_data = [(title, price, amount) for price, amount in orders.items()]
 
-    if db_data:
-        cur.executemany("""
-            INSERT INTO orders (title, price_cents, amount) 
-            VALUES (?, ?, ?)
-        """, db_data
-        )
-
-    con.commit()
-    con.close()
+            if db_data:
+                cur.executemany("""
+                    INSERT INTO orders (title, price_cents, amount) 
+                    VALUES (?, ?, ?)
+                """, db_data
+                )
 
 def update_sales(title: str, sales: list[tuple[int, int, int]]) -> None:
-    con = sqlite3.connect(DB_PATH)
-    cur = con.cursor()
+    if not sales:
+        return
 
-    db_data = [(title, sale_date, price, is_order) for sale_date, price, is_order in sales]
+    with closing(_get_connection()) as con:
+        with con:
+            cur = con.cursor()
 
-    if db_data:
-        cur.executemany("""
-            INSERT INTO history (title, sale_date, price_cents, is_order) 
-            VALUES (?, ?, ?, ?)
-        """, db_data
-        )
+            db_data = [(title, sale_date, price, is_order) for sale_date, price, is_order in sales]
 
-    con.commit()
-    con.close()
+            cur.executemany("""
+                INSERT INTO history (title, sale_date, price_cents, is_order) 
+                VALUES (?, ?, ?, ?)
+            """, db_data
+            )
 
 def get_last_sale_date(title: str) -> int | None:
-    con = sqlite3.connect(DB_PATH)
-    cur = con.cursor()
-    cur.execute("SELECT MAX(sale_date) FROM history WHERE title = ?", [title])
-    res = cur.fetchone()
-    con.close()
-    return res[0] if res else None
+    with closing(_get_connection()) as con:
+        cur = con.cursor()
+        cur.execute("SELECT MAX(sale_date) FROM history WHERE title = ?", [title])
+        res = cur.fetchone()
+        return res[0] if res else None
