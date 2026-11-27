@@ -1,4 +1,5 @@
 import json
+import time
 from datetime import datetime
 from urllib.parse import quote, urlencode
 
@@ -11,13 +12,29 @@ class DMarketAPIError(Exception):
     pass
 
 class DMarketClient:
-    def __init__(self, public_key: str, secret_key: str):
+    def __init__(self, public_key: str, secret_key: str, timeout: float = 10.0, max_retries: int = 3):
         if not public_key or not secret_key:
             raise ValueError("Public and secret keys must be provided.")
         self._public_key = public_key
         self._secret_key = secret_key
         self._root_api_url = "https://api.dmarket.com"
         self._signature_prefix = "dmar ed25519 "
+        self._timeout = timeout
+        self._max_retries = max_retries
+        self._session = requests.Session()
+
+    def close(self) -> None:
+        self._session.close()
+
+    def _get_retry_delay(self, headers: requests.structures.CaseInsensitiveDict, attempt: int) -> float:
+        for header_name in ("Retry-After", "RateLimit-Reset"):
+            value = headers.get(header_name)
+            if value is not None:
+                try:
+                    return max(float(value), 0.1)
+                except ValueError:
+                    pass
+        return float(2 ** attempt)
 
     def call(self, method: str, path: str, payload: dict | None = None, sign_path: str | None = None) -> dict:
         """
@@ -26,10 +43,9 @@ class DMarketClient:
         :param method: HTTP method (e.g., 'GET', 'POST').
         :param path: API endpoint path (e.g., '/trade-aggregator/v1/last-sales').
         :param payload: Dictionary of parameters for the request.
-        :return: A tuple of (response_json, error_string).
+        :return: Parsed JSON response dictionary.
         """
         method = method.upper()
-        nonce = str(round(datetime.now().timestamp()))
         api_url_path = path
         actual_sign_path = sign_path if sign_path else path
         request_body = ""
@@ -42,31 +58,60 @@ class DMarketClient:
             else:
                 request_body = json.dumps(payload)
 
-        string_to_sign = method + actual_sign_path + request_body + nonce
-        signature = self._generate_signature(string_to_sign)
-
-        headers = {
-            "X-Api-Key": self._public_key,
-            "X-Request-Sign": self._signature_prefix + signature,
-            "X-Sign-Date": nonce,
-        }
-        if method not in ["GET"] and payload:
-            headers["Content-Type"] = "application/json"
-
         full_url = self._root_api_url + api_url_path
+        encoded_body = request_body.encode('utf-8') if request_body else None
 
-        try:
-            response = requests.request(
-                method,
-                full_url,
-                headers=headers,
-                data=request_body.encode('utf-8') if request_body else None
-            )
-            response.raise_for_status()
-            return response.json()
-        except requests.exceptions.RequestException as e:
-            error_details = e.response.text if e.response is not None else "No response body"
-            raise DMarketAPIError(f"API call failed: {e}. Details: {error_details}")
+        for attempt in range(self._max_retries + 1):
+            nonce = str(round(datetime.now().timestamp()))
+            string_to_sign = method + actual_sign_path + request_body + nonce
+            signature = self._generate_signature(string_to_sign)
+
+            headers = {
+                "X-Api-Key": self._public_key,
+                "X-Request-Sign": self._signature_prefix + signature,
+                "X-Sign-Date": nonce,
+            }
+            if method not in ["GET"] and payload:
+                headers["Content-Type"] = "application/json"
+
+            try:
+                response = self._session.request(
+                    method,
+                    full_url,
+                    headers=headers,
+                    data=encoded_body,
+                    timeout=self._timeout,
+                )
+
+                if response.status_code == 429 and attempt < self._max_retries:
+                    time.sleep(self._get_retry_delay(response.headers, attempt))
+                    continue
+
+                if response.status_code >= 500 and method == "GET" and attempt < self._max_retries:
+                    time.sleep(float(2 ** attempt))
+                    continue
+
+                response.raise_for_status()
+
+                remaining = response.headers.get("RateLimit-Remaining")
+                if remaining is not None:
+                    try:
+                        if int(remaining) <= 0:
+                            time.sleep(self._get_retry_delay(response.headers, 0))
+                    except ValueError:
+                        pass
+
+                return response.json()
+            except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
+                if method == "GET" and attempt < self._max_retries:
+                    time.sleep(float(2 ** attempt))
+                    continue
+                raise DMarketAPIError(f"API call failed: {e}. Details: No response body")
+            except requests.exceptions.RequestException as e:
+                error_details = e.response.text if e.response is not None else "No response body"
+                raise DMarketAPIError(f"API call failed: {e}. Details: {error_details}")
+
+        raise DMarketAPIError("API call failed: max retries exceeded.")
 
     def _generate_signature(self, string_to_sign: str) -> str: 
         encoded = string_to_sign.encode('utf-8')
